@@ -1,0 +1,15 @@
+{
+  "name": "Splash! 3D Water Polo",
+  "short_name": "Water Polo",
+  "description": "A playable 3D water polo game — swim, pass, shoot, and beat the CPU.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#04263f",
+  "theme_color": "#04263f",
+  "icons": [
+    { "src": "assets/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

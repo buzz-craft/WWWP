@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Water Polo 3D">
+<meta name="theme-color" content="#04263f">
+<title>Splash! Water Polo 3D</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="icon" type="image/png" href="assets/icon-180.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div id="topbar">
+    <span class="score" id="scoreA">YOU <b>0</b></span>
+    <span id="clock">3:00</span>
+    <span class="score" id="scoreB"><b>0</b> CPU</span>
+  </div>
+  <div id="msg"></div>
+
+  <div id="stick"><div id="stickKnob"></div></div>
+
+  <div id="buttons">
+    <div class="btn" id="btnPass"><span>PASS</span></div>
+    <div class="btn" id="btnShoot"><div class="ring"></div><span>SHOOT</span></div>
+  </div>
+</div>
+
+<div id="menu">
+  <h1>SPLASH!<small>3D WATER POLO</small></h1>
+  <div id="playBtn">TAP TO PLAY</div>
+  <div class="howto">
+    <p><b>Left thumb</b> — swim (virtual stick)</p>
+    <p><b>PASS</b> — pass ball / switch player</p>
+    <p><b>SHOOT</b> — hold to charge, release to fire / lunge &amp; steal</p>
+    <p>First to outscore the CPU in 3 minutes wins. 🤽</p>
+  </div>
+  <div class="tip">Best in landscape · Add to Home Screen for full screen</div>
+</div>
+
+<div id="rotate"><div>📱↻<br>Rotate your phone<br><small>this game plays in landscape</small></div></div>
+
+<script type="module" src="js/main.js"></script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+</script>
+</body>
+</html>
