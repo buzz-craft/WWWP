@@ -13,10 +13,12 @@ const WATER_Y = 0;
 const BALL_R = 0.12;
 const BALL_FLOAT_Y = 0.06;
 const GRAV = 9.8;
-const MATCH_LEN = 180; // seconds
+const QUARTER_LEN = 120;  // seconds per quarter
+const QUARTERS = 4;
+const SHOT_CLOCK = 30;    // seconds, like the real rule
 
 const PLAYER_SPEED = 3.3;
-const CPU_SPEED = 3.0;
+const CPU_SPEED = 3.25;
 const GOALIE_X_MAX = 1.35;
 
 // ---------- dom ----------
@@ -175,8 +177,11 @@ edge(0.35, HL * 2 + 3.6, -HW - 1.62, 0);
       const z = -HL + 0.3 + i * 0.55;
       m4.setPosition(sx, 0.04, z);
       inst.setMatrixAt(k, m4);
-      // red markers near the goals (2m zone), otherwise alternating
-      const col = Math.abs(z) > HL - 2 ? colors[1] : colors[i % 2 === 0 ? 0 : 3];
+      // real markings: red inside 2m, yellow at the 5m line, green/white elsewhere
+      let col;
+      if (Math.abs(z) > HL - 2) col = colors[1];
+      else if (Math.abs(Math.abs(z) - (HL - 5)) < 0.3) col = colors[0];
+      else col = colors[i % 2 === 0 ? 2 : 3];
       inst.setColorAt(k, col);
       k++;
     }
@@ -307,18 +312,21 @@ function addPlayer(team, isGoalie, idx) {
 
 for (const team of [0, 1]) {
   addPlayer(team, true, 0);                       // goalie
-  for (let i = 1; i <= 4; i++) addPlayer(team, false, i);
+  for (let i = 1; i <= 6; i++) addPlayer(team, false, i); // real 7-a-side
 }
 const fieldPlayers = t => players.filter(p => p.team === t && !p.isGoalie);
 const goalieOf = t => players.find(p => p.team === t && p.isGoalie);
 
-// attacking formation points, given attack direction d (+1 / -1)
+// attacking formation, given attack direction d (+1 / -1):
+// a real 3-3 umbrella — wings, drivers, hole set at 2m, point up top
 function formationPoint(idx, d) {
   switch (idx) {
-    case 1: return new THREE.Vector3(-4.4, 0, d * 6.6);
-    case 2: return new THREE.Vector3(-1.5, 0, d * 9.3);
-    case 3: return new THREE.Vector3(1.8, 0, d * 8.6);
-    default: return new THREE.Vector3(4.4, 0, d * 6.6);
+    case 1: return new THREE.Vector3(-5.2, 0, d * 5.2);   // left wing
+    case 2: return new THREE.Vector3(-2.7, 0, d * 7.8);   // left driver
+    case 3: return new THREE.Vector3(0, 0, d * 10.1);     // hole set (2m)
+    case 4: return new THREE.Vector3(2.7, 0, d * 7.8);    // right driver
+    case 5: return new THREE.Vector3(5.2, 0, d * 5.2);    // right wing
+    default: return new THREE.Vector3(0, 0, d * 6.4);     // point
   }
 }
 
@@ -540,12 +548,15 @@ function pollKeys() {
 //  GAME STATE
 // ============================================================
 const game = {
-  state: 'menu',       // menu | countdown | play | goal | end
+  state: 'menu',       // menu | countdown | play | goal | quarter | end
   stateT: 0,
-  clock: MATCH_LEN,
+  clock: QUARTER_LEN,
+  quarter: 1,
+  shotClock: SHOT_CLOCK,
   score: [0, 0],
   controlled: null,
   possessionTeam: -1,
+  kickoffTeam: 0,      // conceding team restarts with the ball
 };
 
 function setMsg(text, sticky = false) {
@@ -556,12 +567,17 @@ function setMsg(text, sticky = false) {
 }
 function clearMsg() { msgEl.classList.remove('show'); }
 
+const shotClockEl = document.getElementById('shotclock');
+
 function updateScoreboard() {
   scoreAEl.textContent = game.score[0];
   scoreBEl.textContent = game.score[1];
   const t = Math.max(0, Math.ceil(game.clock));
-  clockEl.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  clockEl.textContent = `Q${game.quarter} ${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   clockEl.classList.toggle('low', t <= 30);
+  const sc = Math.max(0, Math.ceil(game.shotClock));
+  shotClockEl.textContent = sc;
+  shotClockEl.classList.toggle('low', sc <= 5);
 }
 
 function dropBallAtCentre() {
@@ -583,14 +599,49 @@ function resetForSprint() {
     gk.vel.set(0, 0, 0);
     const fps = fieldPlayers(t);
     fps.forEach((p, i) => {
-      p.pos.set(-4.5 + i * 3, 0, -d * (HL - 1.6));
+      p.pos.set(-5 + i * 2, 0, -d * (HL - 1.6));
       p.vel.set(0, 0, 0);
       p.heading = d > 0 ? 0 : Math.PI;
       p.holdTime = 0;
     });
   }
-  // control the centre-most swimmer for the sprint
-  game.controlled = fieldPlayers(0)[1];
+  // control a centre-most swimmer for the sprint
+  game.controlled = fieldPlayers(0)[2];
+}
+
+// after a goal: real rule — everyone back in their own half,
+// the conceding team restarts with the ball at centre
+function startRestart(team) {
+  dropBallAtCentre();
+  for (const t of [0, 1]) {
+    const d = TEAM[t].dir;
+    const gk = goalieOf(t);
+    gk.pos.set(0, 0, -d * (HL - 0.4));
+    gk.vel.set(0, 0, 0);
+    for (const p of fieldPlayers(t)) {
+      const fp = formationPoint(p.idx, d);
+      p.pos.set(fp.x * 0.9, 0, -d * Math.max(2, Math.abs(fp.z) * 0.45));
+      p.vel.set(0, 0, 0);
+      p.heading = d > 0 ? 0 : Math.PI;
+      p.holdTime = 0;
+    }
+  }
+  const carrier = fieldPlayers(team).find(p => p.idx === 6) || fieldPlayers(team)[0];
+  carrier.pos.set(0, 0, -TEAM[team].dir * 0.6);
+  giveBall(carrier);
+  game.shotClock = SHOT_CLOCK;
+  game.state = 'countdown';
+  game.stateT = 0;
+  setMsg('PLAY!', true);
+}
+
+function shotClockTurnover() {
+  const t = game.possessionTeam;
+  game.shotClock = SHOT_CLOCK;
+  if (t !== 0 && t !== 1) return;
+  setMsg('SHOT CLOCK!');
+  sfx.whistle();
+  giveBall(goalieOf(1 - t));
 }
 
 function startCountdown() {
@@ -602,7 +653,9 @@ function startCountdown() {
 
 function startMatch() {
   game.score = [0, 0];
-  game.clock = MATCH_LEN;
+  game.quarter = 1;
+  game.clock = QUARTER_LEN;
+  game.shotClock = SHOT_CLOCK;
   updateScoreboard();
   startCountdown();
 }
@@ -627,6 +680,7 @@ function giveBall(p) {
   ball.vel.set(0, 0, 0);
   p.holdTime = 0;
   p.protect = 0.7;
+  if (game.possessionTeam !== p.team) game.shotClock = SHOT_CLOCK;
   game.possessionTeam = p.team;
   // you always control your team's ball carrier (never the goalie)
   if (p.team === 0 && !p.isGoalie) game.controlled = p;
@@ -689,6 +743,7 @@ let shotCount = 0;
 
 function doShoot(p, power, aimX = 0) {
   shotCount++;
+  game.shotClock = SHOT_CLOCK; // a shot on goal resets the clock
   const d = TEAM[p.team].dir;
   const goalZ = d * HL;
   const tx = THREE.MathUtils.clamp(aimX, -1.25, 1.25);
@@ -785,22 +840,25 @@ function aiCarrier(p, dt) {
   const goal = tmpV2.set(0, 0, d * HL);
   const distGoal = p.pos.distanceTo(goal);
   const pressured = nearestOpponentDist(p) < 1.3;
-  const maxSpeed = p.team === 0 ? PLAYER_SPEED * 0.92 : CPU_SPEED;
+  const maxSpeed = (p.team === 0 ? PLAYER_SPEED * 0.92 : CPU_SPEED) * 0.9; // dribbling is slower
 
-  // advance toward the goal, drifting to the centre lane
-  p.target.set(p.pos.x * 0.5, 0, d * (HL - 3.2));
-  steer(p, maxSpeed * (pressured ? 1.0 : 0.9), dt);
+  // drive at the goal through the centre lane
+  p.target.set(p.pos.x * 0.5, 0, d * (HL - 2.8));
+  steer(p, maxSpeed * (pressured ? 1.1 : 1.0), dt);
 
   // decisions (rate-limited by think timer in update loop)
   if (p.decide) {
     p.decide = false;
-    const shootRange = distGoal < 7.5;
-    const desperate = p.holdTime > 8;
-    if ((shootRange && p.holdTime > 1.2 && Math.random() < 0.65) || desperate) {
-      const power = 0.65 + Math.random() * 0.35;
-      const aimX = (Math.random() < 0.5 ? -1 : 1) * (0.7 + Math.random() * 0.55);
+    const open = nearestOpponentDist(p) > 1.1;
+    const shootRange = distGoal < 6.0;
+    const desperate = p.holdTime > 7 || game.shotClock < 3;
+    if ((shootRange && p.holdTime > 1.0 && (open || Math.random() < 0.35)) || desperate) {
+      // shoot cross-cage, away from where the keeper is leaning
+      const gk = goalieOf(1 - p.team);
+      const power = 0.75 + Math.random() * 0.25;
+      const aimX = (gk.pos.x > 0 ? -1 : 1) * (0.85 + Math.random() * 0.4);
       doShoot(p, power, aimX);
-    } else if ((pressured && p.holdTime > 0.9 && Math.random() < 0.65) || (p.holdTime > 3.5 && Math.random() < 0.3)) {
+    } else if ((pressured && p.holdTime > 0.8 && Math.random() < 0.7) || (p.holdTime > 3 && Math.random() < 0.35)) {
       doPass(p);
     }
   }
@@ -812,32 +870,48 @@ function aiGoalie(p, dt) {
   const gz = -d * (HL - 0.4);
   let targetX = ball.pos.x * 0.45;
 
-  // if a shot is incoming, predict where it crosses the line — imperfectly
-  if (!ball.holder && Math.sign(ball.vel.z) === Math.sign(gz) && Math.abs(ball.vel.z) > 3) {
+  // shot incoming: freeze for human reaction time, then dive at the
+  // predicted crossing point (with a small read error). Close-range
+  // corner shots beat the dive; from distance the keeper gets there.
+  let speed = 3.0;
+  p.reactT = Math.max(0, (p.reactT || 0) - dt);
+  if (!ball.holder && Math.sign(ball.vel.z) === Math.sign(gz) && Math.abs(ball.vel.z) > 4) {
     const t = (gz - ball.pos.z) / ball.vel.z;
-    if (t > 0 && t < 1.6) {
+    if (t > 0 && t < 1.4) {
       if (p.seenShot !== ball.shotId) {
         p.seenShot = ball.shotId;
-        p.reactErr = (Math.random() - 0.5) * 1.15; // misread the shot a little
+        p.reactT = 0.17;
+        p.reactErr = (Math.random() - 0.5) * 1.4;
       }
-      targetX = ball.pos.x + ball.vel.x * t + p.reactErr;
+      if (p.reactT > 0) {
+        targetX = p.pos.x; // still reacting
+      } else {
+        targetX = ball.pos.x + ball.vel.x * t + p.reactErr;
+        speed = 5.2;       // dive
+        p.diving = true;
+      }
     }
   }
   targetX = THREE.MathUtils.clamp(targetX, -GOALIE_X_MAX, GOALIE_X_MAX);
   p.target.set(targetX, 0, gz);
-  steer(p, 3.0, dt);
+  steer(p, speed, dt, p.diving);
+  p.diving = false;
 
   // goalie holding the ball: clear it quickly
   if (ball.holder === p && p.holdTime > 0.8) doPass(p);
 }
 
-function steer(p, maxSpeed, dt) {
+function steer(p, maxSpeed, dt, snappy = false) {
   tmpV.subVectors(p.target, p.pos).setY(0);
   const dist = tmpV.length();
-  const speed = Math.min(maxSpeed, dist * 2.2);
+  // snappy = explosive dive: full speed until nearly there, fast ramp-up
+  const speed = snappy
+    ? maxSpeed * Math.min(1, dist / 0.15)
+    : Math.min(maxSpeed, dist * 2.2);
   if (dist > 0.001) tmpV.normalize().multiplyScalar(speed);
-  p.vel.x += (tmpV.x - p.vel.x) * Math.min(1, dt * 5);
-  p.vel.z += (tmpV.z - p.vel.z) * Math.min(1, dt * 5);
+  const accel = Math.min(1, dt * (snappy ? 12 : 5));
+  p.vel.x += (tmpV.x - p.vel.x) * accel;
+  p.vel.z += (tmpV.z - p.vel.z) * accel;
 }
 
 // ============================================================
@@ -845,7 +919,8 @@ function steer(p, maxSpeed, dt) {
 // ============================================================
 function controlledUpdate(p, dt) {
   pollKeys();
-  const speed = PLAYER_SPEED * (p.lunge > 0 ? 1.65 : 1);
+  // dribbling the ball slows you down, like real swimming with the ball
+  const speed = PLAYER_SPEED * (p.lunge > 0 ? 1.65 : 1) * (ball.holder === p ? 0.88 : 1);
   // screen-up is +z (toward the CPU goal); screen-right is world -x for this camera
   const vx = -input.move.x * speed;
   const vz = input.move.y * speed;
@@ -877,14 +952,14 @@ function controlledUpdate(p, dt) {
     } else if (p.lungeCd <= 0) {
       // lunge toward the ball / carrier
       p.lunge = 0.45;
-      p.lungeCd = 1.1;
+      p.lungeCd = 1.5;
       const to = ball.holder ? ball.holder.pos : ball.pos;
       tmpV.subVectors(to, p.pos).setY(0).normalize();
       p.vel.addScaledVector(tmpV, 4.5);
       splash(p.pos.x, p.pos.z, 0.7);
       // steal attempt if we reach the carrier
       if (ball.holder && ball.holder.team === 1 && ball.holder.pos.distanceTo(p.pos) < 1.3 && ball.holder.protect <= 0) {
-        if (Math.random() < 0.65) {
+        if (Math.random() < 0.45) {
           const h = ball.holder;
           ball.holder = null;
           ball.lastHolder = h;
@@ -968,7 +1043,7 @@ function updatePlayers(dt) {
     const h = ball.holder;
     for (const o of players) {
       if (o.team === h.team || o.isGoalie || o === game.controlled) continue;
-      const rate = o.team === 1 ? 0.45 : 0.35; // your AI teammates steal a bit less keenly
+      const rate = o.team === 1 ? 0.45 : 0.25; // your AI teammates steal less keenly — defend yourself
       if (o.pos.distanceTo(h.pos) < 0.8 && Math.random() < dt * rate) {
         ball.holder = null;
         ball.lastHolder = h;
@@ -1041,7 +1116,7 @@ function updateBall(dt) {
       const gk = goalieOf(t);
       const gz = -TEAM[t].dir * (HL - 0.4);
       const toward = Math.sign(ball.vel.z) === Math.sign(gz) && Math.abs(ball.vel.z) > 2;
-      if (toward && Math.abs(ball.pos.z - gz) < 0.5 && Math.abs(ball.pos.x - gk.pos.x) < 0.5 && ball.pos.y < 0.95) {
+      if (toward && Math.abs(ball.pos.z - gz) < 0.5 && Math.abs(ball.pos.x - gk.pos.x) < 0.55 && ball.pos.y < 0.95) {
         ball.vel.z *= -0.35;
         ball.vel.x += (ball.pos.x - gk.pos.x) * 5 + (Math.random() - 0.5) * 2;
         ball.vel.y = Math.abs(ball.vel.y) * 0.3 + 1.2;
@@ -1059,7 +1134,23 @@ function updateBall(dt) {
       for (const p of players) {
         if (p === ball.lastHolder && ball.noGrab > 0) continue;
         // hard shots are too hot to catch — only the intended receiver can take a fast pass
-        if (ballSpeed > (p === ball.receiver ? 12 : 6.5)) continue;
+        if (ballSpeed > (p === ball.receiver ? 12 : 6.5)) {
+          // ...but a defender right in the flight path can get a hand to it
+          // (passes are picked off in a wider radius than rifled shots)
+          const reach2 = ballSpeed > 14 ? 0.35 * 0.35 : 0.45 * 0.45;
+          const chance = ballSpeed > 14 ? 6 : 9;
+          const dx = p.pos.x - ball.pos.x, dz = p.pos.z - ball.pos.z;
+          if (ball.pos.y < 1.3 && dx * dx + dz * dz < reach2 && Math.random() < dt * chance) {
+            ball.vel.multiplyScalar(0.25);
+            ball.vel.x += (Math.random() - 0.5) * 2;
+            ball.vel.y = 1.2;
+            ball.receiver = null;
+            splash(ball.pos.x, ball.pos.z, 0.8);
+            sfx.block();
+            break;
+          }
+          continue;
+        }
         const reach = p === ball.receiver ? 0.95 : p.isGoalie ? 1.0 : 0.62;
         const dx = p.pos.x - ball.pos.x, dz = p.pos.z - ball.pos.z;
         if (ball.pos.y < 1.35 && dx * dx + dz * dz < reach * reach) {
@@ -1078,6 +1169,7 @@ function updateBall(dt) {
 
 function onGoal(scoringTeam) {
   game.score[scoringTeam]++;
+  game.kickoffTeam = 1 - scoringTeam;
   updateScoreboard();
   game.state = 'goal';
   game.stateT = 0;
@@ -1169,15 +1261,24 @@ renderer.setAnimationLoop(() => {
 
     case 'play': {
       game.clock -= dt;
+      game.shotClock -= dt;
+      if (game.shotClock <= 0) shotClockTurnover();
       if (game.clock <= 0) {
         game.clock = 0;
-        game.state = 'end';
-        game.stateT = 0;
-        const [a, b] = game.score;
-        setMsg(a > b ? 'YOU WIN! 🏆' : a < b ? 'CPU WINS' : 'DRAW', true);
-        sfx.whistleLong();
+        if (game.quarter < QUARTERS) {
+          game.state = 'quarter';
+          game.stateT = 0;
+          setMsg(`END OF Q${game.quarter}`, true);
+          sfx.whistleLong();
+        } else {
+          game.state = 'end';
+          game.stateT = 0;
+          const [a, b] = game.score;
+          setMsg(a > b ? 'YOU WIN! 🏆' : a < b ? 'CPU WINS' : 'DRAW', true);
+          sfx.whistleLong();
+        }
       }
-      const sec = Math.ceil(game.clock);
+      const sec = Math.ceil(game.clock) * 100 + Math.ceil(game.shotClock);
       if (sec !== lastHudSecond) { lastHudSecond = sec; updateScoreboard(); }
       updatePlayers(dt);
       updateBall(dt);
@@ -1185,13 +1286,25 @@ renderer.setAnimationLoop(() => {
       break;
     }
 
+    case 'quarter':
+      game.stateT += dt;
+      syncMeshes(t, dt);
+      if (game.stateT > 2.2) {
+        clearMsg();
+        game.quarter++;
+        game.clock = QUARTER_LEN;
+        updateScoreboard();
+        startCountdown(); // each quarter opens with a sprint
+      }
+      break;
+
     case 'goal':
       game.stateT += dt;
       updateBall(dt);
       syncMeshes(t, dt);
       if (game.stateT > 2.4) {
         clearMsg();
-        startCountdown();
+        startRestart(game.kickoffTeam);
       }
       break;
 

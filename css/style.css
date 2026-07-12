@@ -35,8 +35,19 @@ html, body {
   -webkit-backdrop-filter: blur(6px);
 }
 #topbar b { color: #fff; font-size: 19px; margin: 0 2px; }
-#clock { font-variant-numeric: tabular-nums; color: #ffd54a; font-size: 17px; min-width: 52px; text-align: center; }
+#clock { font-variant-numeric: tabular-nums; color: #ffd54a; font-size: 17px; min-width: 78px; text-align: center; }
 #clock.low { color: #ff6b57; }
+#shotclock {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  min-width: 30px;
+  text-align: center;
+  color: #9fd8ff;
+  border: 1px solid rgba(255,255,255,0.25);
+  border-radius: 10px;
+  padding: 1px 5px;
+}
+#shotclock.low { color: #fff; background: #d43a2a; border-color: #d43a2a; }
 
 /* ---------- centre message ---------- */
 #msg {

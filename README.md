@@ -24,8 +24,12 @@ either way. It also plays fine on desktop for development.)
 
 ## How to play
 
-You (white caps) face the CPU (blue caps) over a 3-minute match. Matches start
-with a genuine water-polo **sprint** — race to the loose ball at centre pool.
+You (white caps) face the CPU (blue caps), **7-a-side over four quarters**
+with a **30-second shot clock**, like the real sport. Each quarter opens
+with a genuine water-polo **sprint** — race to the loose ball at centre
+pool — and after a goal the conceding team restarts with the ball from
+centre. Carrying the ball slows you down, holding it under pressure gets
+it stripped, and passes thrown through defenders get a hand on them.
 
 | Control | Action |
 | --- | --- |
@@ -35,9 +39,13 @@ with a genuine water-polo **sprint** — race to the loose ball at centre pool.
 | **SWITCH** (PASS without the ball) | Take control of the teammate nearest the ball |
 | **LUNGE** (SHOOT without the ball) | Burst toward the ball / attempt a steal |
 
-You always control your team's ball carrier on offence. Defenders press,
-goalkeepers read shots and block, and the CPU passes, drives and shoots
-back at you.
+You always control your team's ball carrier on offence. Goalkeepers react
+like humans — they freeze for a beat, then dive at where they read the shot
+going — so shots straight at the keeper get saved, long-range shots give
+them time to get across, and goals come the real way: work the ball close
+and beat the keeper cross-cage. The CPU runs a 3-3 umbrella attack with a
+hole set at 2 metres, presses your carrier, and shoots away from your
+keeper's lean.
 
 Desktop testing: WASD/arrows to swim, Space to shoot (hold to charge),
 Shift or X to pass/switch.
