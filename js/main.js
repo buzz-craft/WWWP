@@ -39,19 +39,23 @@ const btnShoot = document.getElementById('btnShoot');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8ecfef);
-scene.fog = new THREE.Fog(0x8ecfef, 55, 110);
+scene.background = new THREE.Color(0xdcedf5); // bright natatorium skylight
 
-const camera = new THREE.PerspectiveCamera(55, 2, 0.1, 200);
+const camera = new THREE.PerspectiveCamera(55, 2, 0.1, 220);
 camera.position.set(0, 10, -16);
 camera.lookAt(0, 0, 0);
 
-scene.add(new THREE.HemisphereLight(0xdfefff, 0x2a6a8f, 1.15));
-const sun = new THREE.DirectionalLight(0xfff2d8, 1.6);
+scene.add(new THREE.HemisphereLight(0xeaf4fb, 0x35708f, 1.0));
+const sun = new THREE.DirectionalLight(0xfff2d8, 1.5);
 sun.position.set(-14, 22, -10);
 scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe4ff, 0.45);
+fill.position.set(12, 10, 14);
+scene.add(fill);
 
 function resize() {
   const w = innerWidth, h = innerHeight;
@@ -73,30 +77,50 @@ const waterMat = new THREE.ShaderMaterial({
   uniforms: waterUniforms,
   vertexShader: `
     uniform float uTime;
-    varying float vH;
     varying vec2 vUv;
+    varying vec3 vNorm;
+    varying vec3 vWorld;
+    float hgt(vec2 p) {
+      return sin(p.x * 0.9 + uTime * 1.7) * 0.055
+           + sin(p.y * 1.25 - uTime * 2.1) * 0.05
+           + sin((p.x + p.y) * 0.55 + uTime * 1.15) * 0.045
+           + sin(p.x * 2.3 - p.y * 1.7 - uTime * 2.9) * 0.02;
+    }
     void main() {
       vUv = uv;
       vec3 p = position;
-      float h = sin(p.x * 0.9 + uTime * 1.7) * 0.055
-              + sin(p.y * 1.25 - uTime * 2.1) * 0.05
-              + sin((p.x + p.y) * 0.55 + uTime * 1.15) * 0.045;
-      p.z += h;
-      vH = h;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      float H = hgt(p.xy);
+      p.z += H;
+      float e = 0.18;
+      float hx = hgt(position.xy + vec2(e, 0.0)) - H;
+      float hy = hgt(position.xy + vec2(0.0, e)) - H;
+      vNorm = normalize(vec3(-hx / e, -hy / e, 1.0));
+      vec4 w = modelMatrix * vec4(p, 1.0);
+      vWorld = w.xyz;
+      gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: `
     uniform float uTime;
-    varying float vH;
     varying vec2 vUv;
+    varying vec3 vNorm;
+    varying vec3 vWorld;
     void main() {
-      vec3 deep = vec3(0.03, 0.33, 0.55);
-      vec3 lite = vec3(0.16, 0.62, 0.80);
-      float t = smoothstep(-0.09, 0.12, vH);
-      vec3 col = mix(deep, lite, t);
-      float sp = sin(vUv.x * 140.0 + uTime * 2.6) * sin(vUv.y * 170.0 - uTime * 3.1);
-      col += pow(max(sp, 0.0), 10.0) * 0.22;
-      gl_FragColor = vec4(col, 0.84);
+      // plane is rotated -90deg about X: local (x,y,z) -> world (x,z,-y)
+      vec3 N = normalize(vec3(vNorm.x, vNorm.z, -vNorm.y));
+      vec3 L = normalize(vec3(-0.45, 0.8, -0.35));
+      vec3 V = normalize(cameraPosition - vWorld);
+      float diff = max(dot(N, L), 0.0);
+      float spec = pow(max(dot(N, normalize(L + V)), 0.0), 140.0) * 0.9;
+      float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+      vec3 deep = vec3(0.01, 0.24, 0.46);
+      vec3 lite = vec3(0.07, 0.50, 0.72);
+      vec3 skyc = vec3(0.75, 0.88, 0.94);
+      vec3 col = mix(deep, lite, diff * 0.65 + 0.18);
+      col = mix(col, skyc, fres * 0.28);
+      col += spec;
+      float sp2 = sin(vUv.x * 140.0 + uTime * 2.6) * sin(vUv.y * 170.0 - uTime * 3.1);
+      col += pow(max(sp2, 0.0), 10.0) * 0.12;
+      gl_FragColor = vec4(col, 0.86);
     }`,
 });
 const water = new THREE.Mesh(new THREE.PlaneGeometry(HW * 2 + 3, HL * 2 + 3, 56, 72), waterMat);
@@ -139,6 +163,46 @@ const midLine = new THREE.Mesh(
 midLine.rotation.x = -Math.PI / 2;
 midLine.position.y = -1.98;
 scene.add(midLine);
+
+// --- animated caustics dancing on the pool floor ---
+function makeCausticTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, 256, 256);
+  g.strokeStyle = 'rgba(255,255,255,0.5)';
+  for (let i = 0; i < 70; i++) {
+    g.lineWidth = 1 + Math.random() * 2;
+    g.beginPath();
+    g.ellipse(Math.random() * 256, Math.random() * 256,
+      8 + Math.random() * 26, 6 + Math.random() * 20,
+      Math.random() * Math.PI, 0, Math.PI * 2);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+const causticLayers = [];
+{
+  const tex = makeCausticTexture();
+  for (const [rep, op] of [[6, 0.22], [9, 0.14]]) {
+    const t2 = tex.clone();
+    t2.repeat.set(rep, rep * 1.4);
+    t2.needsUpdate = true;
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(HW * 2 + 3, HL * 2 + 3),
+      new THREE.MeshBasicMaterial({
+        map: t2, transparent: true, opacity: op,
+        blending: THREE.AdditiveBlending, depthWrite: false,
+      })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = -1.94 + causticLayers.length * 0.01;
+    scene.add(m);
+    causticLayers.push(t2);
+  }
+}
 
 // --- deck around the pool ---
 const deckMat = new THREE.MeshLambertMaterial({ color: 0xcfd6da });
@@ -191,6 +255,147 @@ edge(0.35, HL * 2 + 3.6, -HW - 1.62, 0);
   scene.add(inst);
 }
 
+// --- natatorium arena: stands, crowd, walls, scoreboard, flags ---
+let referee = null;
+{
+  const concrete = new THREE.MeshLambertMaterial({ color: 0x9fb4bf });
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0xc3d8e2 });
+
+  // tiered grandstands along both long sides
+  for (const side of [-1, 1]) {
+    for (let tier = 0; tier < 5; tier++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.6 + tier * 0.55, HL * 2 + 10), concrete);
+      step.position.set(side * (HW + 7.2 + tier * 1.6), (0.6 + tier * 0.55) / 2, 0);
+      scene.add(step);
+    }
+  }
+
+  // crowd — one instanced mesh, randomly coloured spectators
+  {
+    const seats = [];
+    for (const side of [-1, 1]) {
+      for (let tier = 0; tier < 5; tier++) {
+        for (let z = -HL - 4; z <= HL + 4; z += 0.85) {
+          if (Math.random() < 0.24) continue; // empty seats
+          seats.push([side * (HW + 7.2 + tier * 1.6), 0.62 + tier * 0.55 + 0.32, z + (Math.random() - 0.5) * 0.3]);
+        }
+      }
+    }
+    const inst = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.17, 0.3, 3, 6), new THREE.MeshLambertMaterial(), seats.length);
+    const m4 = new THREE.Matrix4();
+    const col = new THREE.Color();
+    seats.forEach(([x, y, z], i) => {
+      m4.makeRotationY(Math.random() * 0.6 - 0.3);
+      m4.setPosition(x, y, z);
+      inst.setMatrixAt(i, m4);
+      inst.setColorAt(i, col.setHSL(Math.random(), 0.55, 0.35 + Math.random() * 0.35));
+    });
+    scene.add(inst);
+  }
+
+  // arena walls
+  for (const side of [-1, 1]) {
+    const w = new THREE.Mesh(new THREE.BoxGeometry(0.5, 11, HL * 2 + 12), wallMat);
+    w.position.set(side * (HW + 15.5), 5.5, 0);
+    scene.add(w);
+  }
+  for (const side of [-1, 1]) {
+    const ew = new THREE.Mesh(new THREE.BoxGeometry(HW * 2 + 32, 11, 0.5), wallMat);
+    ew.position.set(0, 5.5, side * (HL + 9));
+    scene.add(ew);
+  }
+
+  // scoreboard on the far end wall
+  {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 256;
+    const g = c.getContext('2d');
+    g.fillStyle = '#0b1e33'; g.fillRect(0, 0, 512, 256);
+    g.strokeStyle = '#2e5f83'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 246);
+    g.fillStyle = '#ffd54a'; g.font = 'bold 74px Arial'; g.textAlign = 'center';
+    g.fillText('SPLASH ARENA', 256, 110);
+    g.fillStyle = '#8fd4ff'; g.font = 'bold 44px Arial';
+    g.fillText('WATER POLO', 256, 185);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(7, 3.5), new THREE.MeshBasicMaterial({ map: tex }));
+    board.position.set(0, 7.6, HL + 8.7);
+    board.rotation.y = Math.PI;
+    scene.add(board);
+  }
+
+  // strings of pennant flags across the pool
+  {
+    const cols = [0xff5340, 0xffe14a, 0x3ddc6a, 0x4a9dff, 0xffffff];
+    const pts = [];
+    for (const fz of [-6.5, 6.5]) {
+      for (let i = 0; i <= 36; i++) {
+        const u = i / 36;
+        const x = -HW - 6 + u * (HW * 2 + 12);
+        const y = 7.2 - Math.sin(u * Math.PI) * 1.3;
+        pts.push([x, y, fz]);
+      }
+    }
+    const inst = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(0.3, 0.48),
+      new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }),
+      pts.length
+    );
+    const m4 = new THREE.Matrix4();
+    const col = new THREE.Color();
+    pts.forEach(([x, y, z], i) => {
+      m4.makeRotationY((Math.random() - 0.5) * 0.4);
+      m4.setPosition(x, y - 0.24, z);
+      inst.setMatrixAt(i, m4);
+      inst.setColorAt(i, col.setHex(cols[i % cols.length]));
+    });
+    scene.add(inst);
+  }
+
+  // roof beams
+  for (const bz of [-8, 0, 8]) {
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, HW * 2 + 31, 8), new THREE.MeshLambertMaterial({ color: 0xd7e4ea }));
+    beam.rotation.z = Math.PI / 2;
+    beam.position.set(0, 10.2, bz);
+    scene.add(beam);
+  }
+
+  // pool ladders
+  const ladderMat = new THREE.MeshLambertMaterial({ color: 0xe8eef1 });
+  for (const [lx, lz] of [[HW + 1.55, -7], [HW + 1.55, 7], [-HW - 1.55, -7], [-HW - 1.55, 7]]) {
+    const lg = new THREE.Group();
+    for (const s of [-0.18, 0.18]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.9, 6), ladderMat);
+      rail.position.set(0, 0.45, s);
+      lg.add(rail);
+    }
+    for (let r = 0; r < 3; r++) {
+      const rung = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.4, 6), ladderMat);
+      rung.rotation.x = Math.PI / 2;
+      rung.position.set(0, 0.15 + r * 0.28, 0);
+      lg.add(rung);
+    }
+    lg.position.set(lx, 0.1, lz);
+    scene.add(lg);
+  }
+
+  // referee patrolling the near deck, following play
+  {
+    referee = new THREE.Group();
+    const shirt = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.4, 4, 8), new THREE.MeshLambertMaterial({ color: 0xf5f5f5 }));
+    shirt.position.y = 1.05;
+    referee.add(shirt);
+    const shorts = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.25, 4, 8), new THREE.MeshLambertMaterial({ color: 0x24303a }));
+    shorts.position.y = 0.62;
+    referee.add(shorts);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), new THREE.MeshLambertMaterial({ color: 0xd9a06b }));
+    head.position.y = 1.5;
+    referee.add(head);
+    referee.position.set(-HW - 2.4, 0.3, 0);
+    scene.add(referee);
+  }
+}
+
 // --- goals ---
 function makeGoal(z) {
   const g = new THREE.Group();
@@ -205,8 +410,27 @@ function makeGoal(z) {
   bar.rotation.z = Math.PI / 2;
   bar.position.set(0, GOAL_H, 0);
   g.add(bar);
-  // net (simple translucent panels)
-  const netMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, side: THREE.DoubleSide });
+  // proper woven net (alpha grid texture)
+  const netMat = new THREE.MeshBasicMaterial({
+    map: makeGoal.netTex || (makeGoal.netTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const gg = c.getContext('2d');
+      gg.clearRect(0, 0, 128, 128);
+      gg.strokeStyle = 'rgba(255,255,255,0.85)';
+      gg.lineWidth = 1.5;
+      for (let i = 0; i <= 16; i++) {
+        gg.beginPath(); gg.moveTo(i * 8, 0); gg.lineTo(i * 8, 128); gg.stroke();
+        gg.beginPath(); gg.moveTo(0, i * 8); gg.lineTo(128, i * 8); gg.stroke();
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      return t;
+    })()),
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
   const back = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_HW * 2, GOAL_H + 0.2), netMat);
   back.position.set(0, GOAL_H / 2 - 0.1, Math.sign(z) * 0.55);
   g.add(back);
@@ -216,6 +440,10 @@ function makeGoal(z) {
     side.position.set(sx, GOAL_H / 2 - 0.1, Math.sign(z) * 0.275);
     g.add(side);
   }
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_HW * 2, 0.55), netMat);
+  top.rotation.x = Math.PI / 2;
+  top.position.set(0, GOAL_H + 0.02, Math.sign(z) * 0.275);
+  g.add(top);
   g.position.set(0, 0, z);
   scene.add(g);
   return g;
@@ -234,36 +462,78 @@ const SKIN_TONES = [0xd9a06b, 0xb97a4e, 0x8a5a3a, 0xe8b88a, 0x6d4328];
 
 const players = [];
 
-function makePlayerMesh(team, isGoalie, skin) {
+// numbered water-polo cap texture (numbers on both sides, like the real caps)
+function makeCapTexture(capColor, number, textColor) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#' + capColor.toString(16).padStart(6, '0');
+  g.fillRect(0, 0, 256, 128);
+  g.fillStyle = textColor;
+  g.font = 'bold 54px Arial';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  for (const x of [32, 96, 160, 224]) g.fillText(String(number), x, 74);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makePlayerMesh(team, isGoalie, skin, number) {
   const g = new THREE.Group();
   const skinMat = new THREE.MeshLambertMaterial({ color: skin });
   const capColor = isGoalie ? 0xd42b2b : TEAM[team].cap;
-  const capMat = new THREE.MeshLambertMaterial({ color: capColor });
+  const capText = isGoalie ? '#fff' : TEAM[team].capText;
+  const capMat = new THREE.MeshLambertMaterial({ map: makeCapTexture(capColor, number, capText) });
+  const suitMat = new THREE.MeshLambertMaterial({ color: team === 0 ? 0x14264d : 0x1c1c22 });
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.21, 0.42, 4, 10), skinMat);
-  torso.position.y = -0.12;
-  g.add(torso);
+  // suit-covered lower torso, mostly submerged
+  const hips = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.26, 4, 10), suitMat);
+  hips.position.y = -0.3;
+  g.add(hips);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 10), skinMat);
+  // bare chest and shoulders above the waterline
+  const chest = new THREE.Mesh(new THREE.CapsuleGeometry(0.22, 0.3, 4, 10), skinMat);
+  chest.position.y = -0.02;
+  g.add(chest);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.155, 14, 12), skinMat);
   head.position.y = 0.42;
   g.add(head);
 
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.175, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), capMat);
-  cap.position.y = 0.44;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.172, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), capMat);
+  cap.position.y = 0.435;
   g.add(cap);
 
-  // arms — pivoted at shoulders so they can paddle
-  const armGeo = new THREE.CapsuleGeometry(0.06, 0.34, 3, 8);
+  // ear protectors
+  const earMat = new THREE.MeshLambertMaterial({ color: isGoalie ? 0xb02020 : capColor });
+  for (const s of [-1, 1]) {
+    const ear = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.02, 6, 12), earMat);
+    ear.rotation.y = Math.PI / 2;
+    ear.position.set(s * 0.155, 0.42, 0);
+    g.add(ear);
+  }
+
+  // two-segment arms: shoulder pivot + elbow pivot, so strokes look human
+  const upperGeo = new THREE.CapsuleGeometry(0.055, 0.2, 3, 8);
+  const foreGeo = new THREE.CapsuleGeometry(0.048, 0.2, 3, 8);
   const arms = [];
   for (const s of [-1, 1]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(s * 0.26, 0.18, 0);
-    const arm = new THREE.Mesh(armGeo, skinMat);
-    arm.position.y = -0.2;
-    pivot.add(arm);
-    pivot.rotation.z = s * 0.35;
-    g.add(pivot);
-    arms.push(pivot);
+    const shoulder = new THREE.Group();
+    shoulder.position.set(s * 0.26, 0.14, 0);
+    const upper = new THREE.Mesh(upperGeo, skinMat);
+    upper.position.y = -0.13;
+    shoulder.add(upper);
+    const elbow = new THREE.Group();
+    elbow.position.y = -0.26;
+    const fore = new THREE.Mesh(foreGeo, skinMat);
+    fore.position.y = -0.12;
+    elbow.add(fore);
+    shoulder.add(elbow);
+    shoulder.rotation.z = s * 0.3;
+    elbow.rotation.x = 0.5;
+    g.add(shoulder);
+    arms.push({ shoulder, elbow });
   }
 
   // foam ring at the waterline
@@ -291,7 +561,7 @@ function makePlayerMesh(team, isGoalie, skin) {
 
 function addPlayer(team, isGoalie, idx) {
   const skin = SKIN_TONES[(idx * 3 + team * 2) % SKIN_TONES.length];
-  const mesh = makePlayerMesh(team, isGoalie, skin);
+  const mesh = makePlayerMesh(team, isGoalie, skin, isGoalie ? 1 : idx + 1);
   const p = {
     team, isGoalie, idx,
     pos: new THREE.Vector3(),
@@ -1089,12 +1359,22 @@ function updateBall(dt) {
 
   if (ball.holder) {
     const h = ball.holder;
-    // ball rides the bow wave in front of the swimmer
-    ball.pos.set(
-      h.pos.x + Math.sin(h.heading) * 0.5,
-      BALL_FLOAT_Y + 0.02,
-      h.pos.z + Math.cos(h.heading) * 0.5
-    );
+    // ball rides the bow wave in front of the swimmer —
+    // lifted up into the shooting hand while winding up
+    const charging = h === game.controlled && input.shootCharge > 0.05;
+    if (charging) {
+      ball.pos.set(
+        h.pos.x + Math.sin(h.heading) * 0.22 - Math.cos(h.heading) * 0.26,
+        0.62 + input.shootCharge * 0.18,
+        h.pos.z + Math.cos(h.heading) * 0.22 + Math.sin(h.heading) * 0.26
+      );
+    } else {
+      ball.pos.set(
+        h.pos.x + Math.sin(h.heading) * 0.5,
+        BALL_FLOAT_Y + 0.02,
+        h.pos.z + Math.cos(h.heading) * 0.5
+      );
+    }
     ball.vel.set(0, 0, 0);
   } else {
     const inWater = ball.pos.y <= BALL_FLOAT_Y + 0.01;
@@ -1221,19 +1501,53 @@ function syncMeshes(t, dt, moveCam = true) {
     g.position.set(p.pos.x, bob, p.pos.z);
     g.rotation.y = p.heading;
     const sp = Math.hypot(p.vel.x, p.vel.z);
-    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, sp * 0.09, 0.1);
+    g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, sp * 0.1, 0.1);
 
-    // paddling arms
-    const stroke = sp > 0.35 ? t * (4 + sp) : t * 1.2;
-    p.mesh.arms[0].rotation.x = Math.sin(stroke) * (0.5 + sp * 0.12);
-    p.mesh.arms[1].rotation.x = Math.sin(stroke + Math.PI) * (0.5 + sp * 0.12);
+    const carrying = ball.holder === p;
+    const swimming = sp > 0.6 && !carrying;
+    const [R, L] = p.mesh.arms; // arms[0] sits at local -x, the ball-hand side
+    if (swimming) {
+      // freestyle: alternating over-the-top strokes with body roll
+      const stroke = t * (3.6 + sp * 1.2) + p.bobPhase;
+      L.shoulder.rotation.x = -stroke;
+      R.shoulder.rotation.x = -stroke + Math.PI;
+      L.elbow.rotation.x = R.elbow.rotation.x = 0.55;
+      g.rotation.z = Math.sin(stroke) * 0.13;
+    } else if (carrying) {
+      // head-up: off hand sculls, ball hand rides forward on the ball
+      const scull = Math.sin(t * 4.5 + p.bobPhase);
+      L.shoulder.rotation.x = -0.5 + scull * 0.25;
+      L.elbow.rotation.x = 0.9;
+      const charging = p === game.controlled && input.shootCharge > 0.05;
+      R.shoulder.rotation.x = THREE.MathUtils.lerp(R.shoulder.rotation.x, charging ? -2.5 : -0.7, 0.25);
+      R.elbow.rotation.x = charging ? 0.25 : 0.7;
+      g.rotation.z = THREE.MathUtils.lerp(g.rotation.z, 0, 0.1);
+    } else {
+      // treading water: gentle alternating sculls
+      const scull = t * 2.2 + p.bobPhase;
+      L.shoulder.rotation.x = -0.4 + Math.sin(scull) * 0.3;
+      R.shoulder.rotation.x = -0.4 + Math.sin(scull + Math.PI) * 0.3;
+      L.elbow.rotation.x = R.elbow.rotation.x = 0.8;
+      g.rotation.z = THREE.MathUtils.lerp(g.rotation.z, 0, 0.1);
+    }
 
+    // foam wake stretches along the direction of travel
     p.mesh.foam.material.opacity = 0.12 + Math.min(sp * 0.09, 0.3) + Math.abs(bob) * 0.6;
-    p.mesh.foam.scale.setScalar(0.9 + Math.min(sp * 0.12, 0.5));
+    p.mesh.foam.scale.set(0.9 + Math.min(sp * 0.06, 0.25), 0.9 + Math.min(sp * 0.3, 1.1), 1);
+    p.mesh.foam.rotation.z = Math.PI; // stretch trails behind (group already faces heading)
 
     const isSel = p === game.controlled;
     p.mesh.sel.visible = isSel;
     if (isSel) p.mesh.sel.material.opacity = 0.6 + Math.sin(t * 5) * 0.25;
+  }
+
+  // caustics drift; referee tracks play along the near deck
+  causticLayers[0].offset.set(t * 0.015, t * 0.021);
+  causticLayers[1].offset.set(-t * 0.012, t * -0.017);
+  if (referee) {
+    referee.position.z += (THREE.MathUtils.clamp(ball.pos.z * 0.85, -HL + 1, HL - 1) - referee.position.z) * Math.min(1, dt * 1.5);
+    referee.position.y = 0.3 + Math.abs(Math.sin(t * 6)) * 0.02;
+    referee.rotation.y = ball.pos.x * -0.04 + Math.PI / 2;
   }
 
   if (!moveCam) return;
