@@ -557,6 +557,7 @@ const game = {
   controlled: null,
   possessionTeam: -1,
   kickoffTeam: 0,      // conceding team restarts with the ball
+  restartLock: false,  // after a goal the ball is only in play once it's passed
 };
 
 function setMsg(text, sticky = false) {
@@ -630,9 +631,10 @@ function startRestart(team) {
   carrier.pos.set(0, 0, -TEAM[team].dir * 0.6);
   giveBall(carrier);
   game.shotClock = SHOT_CLOCK;
+  game.restartLock = true; // free throw: must be passed to put the ball in play
   game.state = 'countdown';
   game.stateT = 0;
-  setMsg('PLAY!', true);
+  setMsg(team === 0 ? 'PASS TO RESTART' : 'PLAY!', true);
 }
 
 function shotClockTurnover() {
@@ -689,6 +691,7 @@ function giveBall(p) {
 function releaseBall(vel, receiver = null) {
   const h = ball.holder;
   if (!h) return;
+  game.restartLock = false; // the pass puts the ball in play
   ball.holder = null;
   ball.lastHolder = h;
   ball.noGrab = 0.7;
@@ -802,8 +805,16 @@ function aiFieldPlayer(p, dt) {
       tmpV.subVectors(p.pos, nd.pos).setY(0).normalize();
       p.target.addScaledVector(tmpV, 1.4);
     }
+    // until the restart pass is away, stay onside in our own half
+    if (game.restartLock) p.target.z = d * Math.min(d * p.target.z, -1);
     steer(p, maxSpeed * 0.9, dt);
   } else if (oppHasBall) {
+    // opponents restarting: hold in our half until the ball is in play
+    if (game.restartLock) {
+      p.target.copy(p.pos);
+      steer(p, maxSpeed * 0.3, dt);
+      return;
+    }
     // the closest defender presses the carrier, others mark their man
     const carrier = ball.holder;
     const defs = fieldPlayers(p.team).sort((a, b) => a.pos.distanceTo(carrier.pos) - b.pos.distanceTo(carrier.pos));
@@ -837,6 +848,18 @@ function aiFieldPlayer(p, dt) {
 
 function aiCarrier(p, dt) {
   const d = TEAM[p.team].dir;
+
+  // taking the goal restart: hold position and pass the ball into play
+  if (game.restartLock) {
+    p.target.copy(p.pos);
+    steer(p, 0.5, dt);
+    if (p.decide) {
+      p.decide = false;
+      if (p.holdTime > 0.6) doPass(p);
+    }
+    return;
+  }
+
   const goal = tmpV2.set(0, 0, d * HL);
   const distGoal = p.pos.distanceTo(goal);
   const pressured = nearestOpponentDist(p) < 1.3;
@@ -940,15 +963,19 @@ function controlledUpdate(p, dt) {
     }
   }
 
-  // SHOOT button
-  if (input.shootHeld && ball.holder === p) {
+  // SHOOT button (dead during a goal restart — the ball must be passed in)
+  if (input.shootHeld && ball.holder === p && !game.restartLock) {
     input.shootCharge = Math.min(1, input.shootCharge + dt / 0.9);
   }
   if (input.shootRelease) {
     input.shootRelease = false;
     if (ball.holder === p) {
-      const power = 0.35 + 0.65 * input.shootCharge;
-      doShoot(p, power, -input.aimX * 1.4);
+      if (game.restartLock) {
+        setMsg('PASS FIRST!');
+      } else {
+        const power = 0.35 + 0.65 * input.shootCharge;
+        doShoot(p, power, -input.aimX * 1.4);
+      }
     } else if (p.lungeCd <= 0) {
       // lunge toward the ball / carrier
       p.lunge = 0.45;
@@ -957,8 +984,8 @@ function controlledUpdate(p, dt) {
       tmpV.subVectors(to, p.pos).setY(0).normalize();
       p.vel.addScaledVector(tmpV, 4.5);
       splash(p.pos.x, p.pos.z, 0.7);
-      // steal attempt if we reach the carrier
-      if (ball.holder && ball.holder.team === 1 && ball.holder.pos.distanceTo(p.pos) < 1.3 && ball.holder.protect <= 0) {
+      // steal attempt if we reach the carrier (not during a restart)
+      if (ball.holder && ball.holder.team === 1 && !game.restartLock && ball.holder.pos.distanceTo(p.pos) < 1.3 && ball.holder.protect <= 0) {
         if (Math.random() < 0.45) {
           const h = ball.holder;
           ball.holder = null;
@@ -976,7 +1003,8 @@ function controlledUpdate(p, dt) {
 
   // button labels reflect context
   btnPass.querySelector('span').textContent = ball.holder === p ? 'PASS' : 'SWITCH';
-  btnShoot.querySelector('span').textContent = ball.holder === p ? 'SHOOT' : 'LUNGE';
+  btnShoot.querySelector('span').textContent = ball.holder === p ? (game.restartLock ? '—' : 'SHOOT') : 'LUNGE';
+  btnShoot.classList.toggle('disabled', ball.holder === p && game.restartLock);
 }
 
 function updatePlayers(dt) {
@@ -1038,8 +1066,8 @@ function updatePlayers(dt) {
     }
   }
 
-  // defenders pressing the carrier can strip the ball
-  if (ball.holder && !ball.holder.isGoalie && ball.holder.protect <= 0) {
+  // defenders pressing the carrier can strip the ball (not during a restart)
+  if (ball.holder && !ball.holder.isGoalie && ball.holder.protect <= 0 && !game.restartLock) {
     const h = ball.holder;
     for (const o of players) {
       if (o.team === h.team || o.isGoalie || o === game.controlled) continue;

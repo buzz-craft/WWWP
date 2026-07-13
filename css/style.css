@@ -109,6 +109,7 @@ html, body {
 }
 .btn span { position: relative; z-index: 2; }
 .btn.pressed { background: rgba(120, 200, 255, 0.45); border-color: #fff; }
+.btn.disabled { opacity: 0.35; }
 #btnShoot { width: 92px; height: 92px; }
 #btnShoot .ring {
   position: absolute; inset: -2px;
